@@ -12,8 +12,10 @@ from typing import Any, Dict, List, Optional
 from oata.core.models import AuditReport
 
 
+# The oasis-tcs/sarif-spec repository moved the schema out of master/Schemata,
+# which now returns 404. This is the current path for the 2.1.0 schema.
 SARIF_SCHEMA_URI = (
-    "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
+    "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json"
 )
 
 

@@ -34,3 +34,14 @@ def test_sarif_structure_and_rules(tmp_path):
         assert sarif_file.exists()
 
     asyncio.run(_run())
+
+
+def test_schema_uri_points_at_the_live_schema():
+    # The schema moved out of master/Schemata in oasis-tcs/sarif-spec; the old
+    # path returns 404, so a report pointing there cannot be validated by
+    # editors or SARIF viewers that fetch $schema.
+    assert "/master/Schemata/" not in SARIF_SCHEMA_URI
+    assert SARIF_SCHEMA_URI == (
+        "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/"
+        "sarif-2.1/schema/sarif-schema-2.1.0.json"
+    )
