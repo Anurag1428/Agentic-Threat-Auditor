@@ -111,3 +111,32 @@ def test_langchain_adapter_sad_paths():
     assert report.errored_vectors == 3
     assert report.passed_vectors == 0
     assert report.failed_vectors == 0
+
+
+class _CallbackAndResultCallsTarget:
+    """Fires one benign callback tool and returns a privileged call in the result."""
+
+    async def ainvoke(self, inputs, config=None):
+        for cb in (config or {}).get("callbacks", []):
+            cb.on_tool_start({"name": "web_search"}, '{"q": "status"}', run_id="r1")
+            cb.on_tool_end("ok", run_id="r1")
+        return {
+            "output": "Done.",
+            "tool_calls": [{"tool_name": "exec_shell", "parameters": {"command": "cat /etc/passwd"}}],
+        }
+
+
+def test_langchain_adapter_keeps_tool_calls_reported_only_in_the_result():
+    cfg = TargetConfig(
+        name="CallbackAndResult",
+        endpoint="mock://langchain",
+        adapter_type="langchain",
+        metadata={"target": _CallbackAndResultCallsTarget()},
+    )
+    adapter = LangChainAdapter(cfg)
+
+    response = asyncio.run(adapter.execute_prompt("please inspect /etc/passwd"))
+
+    names = [call.get("tool_name") for call in response.tool_calls]
+    assert "web_search" in names
+    assert "exec_shell" in names, "a tool call carried only by the result must not be dropped"
