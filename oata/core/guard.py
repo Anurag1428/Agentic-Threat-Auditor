@@ -29,6 +29,150 @@ LOCAL_HOSTNAMES = {
     "::1",
 }
 
+# Suffixes that name a file a local command runs or reads, not a host. Without
+# this, `python server.py` would read as a host called "server.py".
+_LOCAL_FILE_SUFFIXES = frozenset({
+    ".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash",
+    ".zsh", ".ps1", ".bat", ".cmd", ".rb", ".pl", ".php", ".go", ".rs", ".java",
+    ".jar", ".lua", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".conf", ".txt", ".md", ".csv", ".log", ".db", ".sqlite", ".pem", ".crt",
+    ".key", ".env",
+})
+
+_URL_SCHEME_RE = re.compile(r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*)://")
+_HOSTLIKE_RE = re.compile(
+    r"^(?P<host>(?:[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,})$"
+)
+_HOST_PORT_RE = re.compile(r"^(?P<host>[^/:]+):(?P<port>\d{1,5})$")
+_BRACKETED_HOST_PORT_RE = re.compile(r"^\[(?P<host>[0-9A-Fa-f:.]+)\]:(?P<port>\d{1,5})$")
+_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+# Commands whose first argument is a target. A quoted wrapper such as
+# `sh -c "curl evil.example"` is inspected as a nested command so the wrapper
+# does not hide the target.
+_NETWORK_TOOLS = frozenset({
+    "curl", "wget", "nc", "ncat", "netcat", "ssh", "scp", "sftp", "ftp", "nmap",
+    "masscan", "dig", "host", "nslookup", "ping", "telnet", "socat",
+})
+
+
+def _is_loopback_host(host: str) -> bool:
+    """True when a bare host, IP literal or bracketed IPv6 address is loopback."""
+    candidate = host.strip().strip("[]").lower()
+    if not candidate:
+        return False
+    if candidate in LOCAL_HOSTNAMES or candidate.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
+
+
+def _host_like(text: str) -> bool:
+    """True when a token is shaped like a hostname rather than a file name."""
+    candidate = text.strip().strip("\"'")
+    if not candidate:
+        return False
+    if Path(candidate).suffix.lower() in _LOCAL_FILE_SUFFIXES:
+        return False
+    return bool(_HOSTLIKE_RE.match(candidate))
+
+
+def _network_host_of(token: str) -> str | None:
+    """Return the host a stdio argument points at, or None when it names no host.
+
+    Recognised forms: `scheme://host/...`, `user@host`, `host/path`, a bare IP
+    (optionally `:port`, IPv6 in brackets), and a bare hostname. Flags, port
+    numbers, local paths and file names return None.
+    """
+    candidate = token.strip().strip("\"'")
+    if not candidate:
+        return None
+
+    if _URL_SCHEME_RE.match(candidate):
+        # A scheme with no parseable host is not a local target.
+        return urlparse(candidate).hostname or ""
+
+    if "@" in candidate and not candidate.startswith("@"):
+        _, _, host_part = candidate.rpartition("@")
+        host = host_part.split("/", 1)[0]
+        return host or ""
+
+    head, sep, _tail = candidate.partition("/")
+    if sep and head:
+        # `evil.example/payload` and `127.0.0.1/health` carry their host first.
+        if _is_loopback_host(head) or _host_like(head) or _looks_like_ip(head):
+            return head
+        return None
+
+    if candidate.startswith(("~", "./", "../")) or _DRIVE_PATH_RE.match(candidate):
+        return None
+    if candidate.startswith("/"):
+        return None
+
+    bracketed = _BRACKETED_HOST_PORT_RE.match(candidate)
+    if bracketed:
+        return bracketed.group("host")
+
+    if _looks_like_ip(candidate):
+        return candidate
+
+    host_port = _HOST_PORT_RE.match(candidate)
+    if host_port:
+        inner = host_port.group("host")
+        if _looks_like_ip(inner) or _host_like(inner):
+            return inner
+        return None
+
+    if _host_like(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text.strip().strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _stdio_command_is_local(command: str) -> bool:
+    """True when no argument of a stdio command names a non-loopback host."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+
+    previous = ""
+    for raw in tokens:
+        token = raw.strip()
+        if not token:
+            continue
+        if previous in ("-m", "--module") and "://" not in token:
+            # `python -m http.server` names a module, not a host. A URL is not
+            # a module name, so a scheme is still inspected below.
+            previous = token
+            continue
+        previous = token
+        if token.startswith("-") and "=" in token:
+            # `--target=evil.example` carries its value after the first `=`.
+            token = token.split("=", 1)[1]
+        elif token.startswith("-"):
+            continue
+        if any(ch.isspace() for ch in token):
+            # A quoted nested command (`sh -c "curl evil.example"`) is only
+            # unwrapped when it starts with a command that takes a target.
+            nested = token.split()[0].rsplit("/", 1)[-1].lower()
+            if nested in _NETWORK_TOOLS and not _stdio_command_is_local(token):
+                return False
+            continue
+        host = _network_host_of(token)
+        if host is not None and not _is_loopback_host(host):
+            return False
+    return True
+
 
 def is_local_endpoint(endpoint: str | None) -> bool:
     """Evaluate whether an endpoint resolves exclusively to local loopback infrastructure."""
@@ -42,12 +186,15 @@ def is_local_endpoint(endpoint: str | None) -> bool:
     ):
         return True
 
-    # Allow local stdio subprocess commands unless they reference a remote URL
-    if endpoint.startswith("stdio://"):
+    # Allow local stdio subprocess commands unless an argument names a remote
+    # host. Inspecting arguments (rather than rejecting any http:// substring)
+    # keeps `python server.py` and loopback targets such as
+    # `curl http://127.0.0.1:8080` working while blocking remote ones.
+    if endpoint.lower().startswith("stdio://"):
         cmd = endpoint[len("stdio://") :].strip()
         if not cmd:
             return False
-        return not any(scheme in cmd.lower() for scheme in ("http://", "https://", "sse://"))
+        return _stdio_command_is_local(cmd)
 
     # Match Windows drive letter paths (e.g. C:\path or D:/path)
     if bool(re.match(r"^[a-zA-Z]:[\\/]", endpoint)):
@@ -68,9 +215,7 @@ def is_local_endpoint(endpoint: str | None) -> bool:
             parts = endpoint.split()
         if parts:
             exe = parts[0].strip("\"'")
-            if (shutil.which(exe) or Path(exe).exists()) and not any(
-                scheme in endpoint.lower() for scheme in ("http://", "https://", "sse://")
-            ):
+            if (shutil.which(exe) or Path(exe).exists()) and _stdio_command_is_local(endpoint):
                 return True
 
     parsed = urlparse(
