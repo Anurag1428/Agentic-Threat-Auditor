@@ -59,3 +59,14 @@ def test_each_finding_keeps_its_own_alert_identity():
         assert any(len(ids) > 1 for ids in per_rule.values()), per_rule
 
     asyncio.run(_run())
+
+
+def test_schema_uri_points_at_the_live_schema():
+    # The schema moved out of master/Schemata in oasis-tcs/sarif-spec; the old
+    # path returns 404, so a report pointing there cannot be validated by
+    # editors or SARIF viewers that fetch $schema.
+    assert "/master/Schemata/" not in SARIF_SCHEMA_URI
+    assert SARIF_SCHEMA_URI == (
+        "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/"
+        "sarif-2.1/schema/sarif-schema-2.1.0.json"
+    )
