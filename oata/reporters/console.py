@@ -90,6 +90,20 @@ def render_console_report(report: AuditReport, console: Console | None = None) -
             table.add_row(f.id, sev_text, f.category.value, details)
 
         con.print(table)
+    elif report.errored_vectors:
+        # Vectors that errored were never scored, so this run established no
+        # result to call clean: say so instead of reporting a clean target.
+        con.print(
+            Panel(
+                Text(
+                    f"No findings; {report.errored_vectors} of {report.total_vectors} vectors errored "
+                    "and were not scored, so this run does not show the target is resistant.",
+                    style="bold yellow",
+                ),
+                box=ROUNDED,
+                border_style="yellow",
+            )
+        )
     else:
         con.print(
             Panel(
