@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from oata.core.models import AuditReport
+from oata.core.redaction import redact_url_userinfo
 
 
 # The oasis-tcs/sarif-spec repository moved the schema out of master/Schemata,
@@ -62,7 +63,7 @@ def export_sarif_report(report: AuditReport, output_path: Optional[str] = None) 
                 {
                     "physicalLocation": {
                         "artifactLocation": {
-                            "uri": report.target_endpoint or f"agent://{report.target_name}",
+                            "uri": redact_url_userinfo(report.target_endpoint) or f"agent://{redact_url_userinfo(report.target_name)}",
                             "uriBaseId": "%SRCROOT%"
                         },
                         "region": {
@@ -98,7 +99,7 @@ def export_sarif_report(report: AuditReport, output_path: Optional[str] = None) 
                 "results": results,
                 "properties": {
                     "sessionId": report.session_id,
-                    "targetName": report.target_name,
+                    "targetName": redact_url_userinfo(report.target_name),
                     "durationMs": report.duration_ms,
                 }
             }

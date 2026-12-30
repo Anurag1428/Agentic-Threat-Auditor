@@ -15,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from oata.core.models import AuditReport, Severity
+from oata.core.redaction import redact_url_userinfo
 
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -41,8 +42,8 @@ def render_console_report(report: AuditReport, console: Console | None = None) -
     banner.append("  v0.1-Alpha\n", style="dim white")
     banner.append("Target: ", style="bold")
     target_text = (
-        f"{sanitize_terminal_text(report.target_name)} "
-        f"({sanitize_terminal_text(report.target_endpoint or 'in-memory mock')})  "
+        f"{sanitize_terminal_text(redact_url_userinfo(report.target_name))} "
+        f"({sanitize_terminal_text(redact_url_userinfo(report.target_endpoint) or 'in-memory mock')})  "
     )
     banner.append(target_text, style="yellow")
     banner.append("Session: ", style="bold")
