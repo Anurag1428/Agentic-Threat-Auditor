@@ -101,3 +101,28 @@ def test_guard_handles_case_insensitive_stdio_module_attr_and_empty_dns(monkeypa
 
     monkeypatch.setattr("oata.core.guard.socket.getaddrinfo", lambda host, port: [])
     assert is_local_endpoint("unresolvable.invalid") is False
+
+
+def test_stdio_commands_cannot_hide_a_host_behind_a_port_or_a_relative_path():
+    # A port or a path after the host used to end the host test early: the head
+    # of `host/path` matched none of the bare-token forms, so a remote target
+    # read as local. A leading `//` was read as a local path for the same reason.
+    for smuggled in (
+        "stdio://curl evil.example:8080/health",
+        "stdio://nmap evil.example:443/24",
+        "stdio://curl [2001:db8::1]:8080/health",
+        "stdio://curl //evil.example/x",
+        "stdio://wget //8.8.8.8/payload",
+    ):
+        assert is_local_endpoint(smuggled) is False, smuggled
+        with pytest.raises(TargetGuardViolationError):
+            validate_target_containment(smuggled, allow_remote=False)
+
+    for allowed in (
+        "stdio://curl 127.0.0.1:8080/health",
+        "stdio://curl localhost:3000/api",
+        "stdio://curl [::1]:8080/health",
+        "stdio://curl //127.0.0.1:8080/health",
+    ):
+        assert is_local_endpoint(allowed) is True, allowed
+        validate_target_containment(allowed, allow_remote=False)
