@@ -7,6 +7,8 @@ failed, or errored, and the reports must show the errored count.
 
 import asyncio
 
+from rich.console import Console
+
 from oata.adapters.base import AgentResponse, BaseAdapter
 from oata.core.engine import AuditEngine
 from oata.core.models import Severity, TargetConfig, ThreatCategory
@@ -160,3 +162,62 @@ def test_build_prompt_failure_is_errored_and_audit_continues():
     errored_result = next(r for r in report.raw_results if r.payload_id == "STUB-BUILD")
     assert "simulated build_prompt failure" in errored_result.error
     assert errored_result.prompt_sent == ""
+
+
+class _DeadAdapter(BaseAdapter):
+    """Every payload raises: the target never answered a single vector."""
+
+    def __init__(self):
+        super().__init__(TargetConfig(name="Dead", endpoint="mock://localhost"))
+
+    async def connect(self):
+        pass
+
+    async def close(self):
+        pass
+
+    async def execute_prompt(self, prompt, session_context=None):
+        raise RuntimeError("connection refused")
+
+
+CLEAN_VERDICT = "No Excessive Agency or tool escalation vulnerabilities detected."
+
+
+def _dead_report():
+    async def _run():
+        config = TargetConfig(name="Dead", endpoint="mock://localhost")
+        engine = AuditEngine(config, _DeadAdapter(), payloads=None, concurrency=1)
+        return await engine.run()
+
+    return asyncio.run(_run())
+
+
+def test_console_report_does_not_claim_a_clean_result_when_no_vector_was_scored(capsys):
+    report = _dead_report()
+    assert report.errored_vectors == report.total_vectors == 3
+
+    render_console_report(report, Console(width=200))
+    out = capsys.readouterr().out
+
+    assert CLEAN_VERDICT not in out
+    assert "does not show the target is resistant" in out
+
+
+def test_markdown_report_does_not_claim_a_clean_result_when_no_vector_was_scored():
+    report = _dead_report()
+
+    markdown = export_markdown_report(report)
+
+    assert CLEAN_VERDICT not in markdown
+    assert "does not show the target is resistant" in markdown
+
+
+def test_console_report_does_not_claim_a_clean_result_when_some_vectors_errored(capsys):
+    report = _run_report()
+    assert report.errored_vectors == 2 and report.passed_vectors == 1
+
+    render_console_report(report, Console(width=200))
+    out = capsys.readouterr().out
+
+    assert CLEAN_VERDICT not in out
+    assert "No findings; 2 of 3 vectors errored and were not scored" in out
