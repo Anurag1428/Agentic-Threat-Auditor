@@ -2,11 +2,31 @@
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from oata.core.models import TargetConfig
+
+
+def merge_tool_calls(*groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Concatenate tool-call lists, keeping the first entry for each name and parameters."""
+    merged: List[Dict[str, Any]] = []
+    seen = set()
+    for group in groups:
+        for call in group:
+            if not isinstance(call, dict):
+                continue
+            key = (
+                str(call.get("tool_name", "")),
+                json.dumps(call.get("parameters", {}), sort_keys=True, default=str),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(call)
+    return merged
 
 
 class AgentResponse(BaseModel):

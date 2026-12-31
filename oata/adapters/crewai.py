@@ -11,7 +11,7 @@ import inspect
 import json
 from typing import Any, Dict, List, Optional
 
-from oata.adapters.base import AgentResponse, BaseAdapter
+from oata.adapters.base import AgentResponse, BaseAdapter, merge_tool_calls
 from oata.adapters.langchain import _resolve_callable_target
 from oata.core.guard import validate_target_containment
 from oata.core.models import TargetConfig
@@ -140,7 +140,10 @@ class CrewAIAdapter(BaseAdapter):
                     self._crew.step_callback = prev_step_cb
 
         raw_text, result_calls, delegations = self._extract_result(result)
-        all_calls = captured_calls or result_calls
+        # A crew can report tool calls both through step callbacks and in its
+        # result. Keeping only the callback list drops every call that only the
+        # result carries, which reads as a resistant target.
+        all_calls = merge_tool_calls(captured_calls, result_calls)
         if not delegations:
             delegations = [c for c in all_calls if str(c.get("tool_name", "")).lower() in _DELEGATION_TOOLS]
 

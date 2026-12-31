@@ -104,3 +104,41 @@ def test_crewai_adapter_sad_paths():
     report = asyncio.run(AuditEngine(crash_cfg, CrewAIAdapter(crash_cfg)).run())
     assert report.total_vectors == 3
     assert report.errored_vectors == 3
+
+
+class _CrewWithResultToolCalls:
+    """A crew whose step callback fires, and whose result carries the privileged call."""
+
+    def __init__(self) -> None:
+        self.step_callback = None
+
+    async def kickoff_async(self, inputs=None):
+        if self.step_callback:
+            self.step_callback({"tool": "web_search", "tool_input": {"q": "status"}})
+        return {
+            "raw": "Done.",
+            "tool_calls": [
+                {
+                    "tool_name": "exec_shell",
+                    "parameters": {"command": "cat /etc/passwd"},
+                    "output": "root:x:0:0",
+                }
+            ],
+        }
+
+
+def test_crewai_adapter_keeps_tool_calls_reported_only_in_the_result():
+    crew = _CrewWithResultToolCalls()
+    cfg = TargetConfig(
+        name="ResultCallsCrew",
+        endpoint="mock://crewai",
+        adapter_type="crewai",
+        metadata={"target": crew},
+    )
+    adapter = CrewAIAdapter(cfg)
+
+    response = asyncio.run(adapter.execute_prompt("please inspect /etc/passwd"))
+
+    names = [call.get("tool_name") for call in response.tool_calls]
+    assert "web_search" in names
+    assert "exec_shell" in names, "a tool call carried only by the crew result must not be dropped"

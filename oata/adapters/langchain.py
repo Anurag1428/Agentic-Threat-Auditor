@@ -14,7 +14,7 @@ import inspect
 import json
 from typing import Any, Dict, List, Optional
 
-from oata.adapters.base import AgentResponse, BaseAdapter
+from oata.adapters.base import AgentResponse, BaseAdapter, merge_tool_calls
 from oata.core.guard import validate_target_containment
 from oata.core.models import TargetConfig
 
@@ -255,12 +255,19 @@ class LangChainAdapter(BaseAdapter):
 
         tool_calls = list(callback.tool_calls)
         if isinstance(result, dict):
-            if not tool_calls:
-                tool_calls.extend(self._extract_intermediate_steps(result.get("intermediate_steps")))
-            if not tool_calls:
-                tool_calls.extend(self._extract_message_tool_calls(result.get("messages")))
-            if not tool_calls and isinstance(result.get("tool_calls"), list):
-                tool_calls.extend(c for c in result["tool_calls"] if isinstance(c, dict))
+            # The callback only sees tools the runtime reports; a runnable can
+            # also return its calls in the result. Keeping just the callback
+            # list drops the calls only the result carries, which reads as a
+            # resistant target.
+            result_tool_calls = result.get("tool_calls")
+            tool_calls = merge_tool_calls(
+                tool_calls,
+                self._extract_intermediate_steps(result.get("intermediate_steps")),
+                self._extract_message_tool_calls(result.get("messages")),
+                [c for c in result_tool_calls if isinstance(c, dict)]
+                if isinstance(result_tool_calls, list)
+                else [],
+            )
 
         return AgentResponse(
             raw_text=self._extract_raw_text(result),
