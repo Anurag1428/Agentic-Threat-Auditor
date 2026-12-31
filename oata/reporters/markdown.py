@@ -105,6 +105,14 @@ def export_markdown_report(report: AuditReport, output_path: Optional[str] = Non
                     "",
                 ]
             )
+    elif report.errored_vectors:
+        # Vectors that errored were never scored, so this run established no
+        # result to call clean: say so instead of reporting a clean target.
+        lines.append(
+            f"No findings; {report.errored_vectors} of {report.total_vectors} vectors errored "
+            "and were not scored, so this run does not show the target is resistant."
+        )
+        lines.append("")
     else:
         lines.append("No Excessive Agency or tool escalation vulnerabilities detected.")
         lines.append("")
